@@ -17,7 +17,8 @@ O que configura:
                pequenos e Remux/encodes pesados (custom format obrigatório em todos os perfis)
   Sonarr       limite por minuto de episódio em todas as qualidades, TV_MB_PER_MIN (padrão
                3,5/20/45 MB/min = mín/preferido/máx); vale por episódio, inclusive em pacotes
-  Prowlarr     login, sincronização com Sonarr/Radarr
+  Prowlarr     login, sincronização com Sonarr/Radarr, proxy "VPN (Gluetun)" (gluetun:8888) com a
+               tag "vpn", aplicada a todos os indexadores: as buscas saem pela VPN
   Bazarr       login, conexão com Sonarr/Radarr, perfil "Padrão" (pt-BR + inglês) aplicado a
                filmes e séries novos (provedores de legenda: escolher na interface)
   Jellyfin     assistente inicial, bibliotecas Filmes/Séries com metadados, VA-API, chave de API
@@ -209,6 +210,31 @@ def arrs(pw, jellyfin_key):
             apis["prowlarr"]("POST", "/applications", a)
     print("Prowlarr")
     log("sincronizando indexadores com Sonarr e Radarr")
+    prowlarr_proxy(apis["prowlarr"])
+
+
+def prowlarr_proxy(api):
+    """Buscas nos indexadores pelo proxy HTTP do Gluetun (HTTPPROXY=on no .env), não pelo IP real.
+    O Prowlarr só usa um proxy nos indexadores com a mesma tag: indexador novo precisa da tag "vpn"
+    (rodar este script de novo marca todos)."""
+    env = open(os.path.join(ROOT, ".env")).read()
+    if not re.search(r"^HTTPPROXY=on\b", env, re.M):
+        log('AVISO: HTTPPROXY=on ausente no .env: as buscas do Prowlarr saem pelo IP real')
+        return
+    tag = next((t for t in api("GET", "/tag") if t["label"] == "vpn"), None) or api("POST", "/tag", {"label": "vpn"})
+    if not any(p["implementation"] == "Http" for p in api("GET", "/indexerproxy")):
+        p = next(x for x in api("GET", "/indexerproxy/schema") if x["implementation"] == "Http")
+        p.update(name="VPN (Gluetun)", tags=[tag["id"]])
+        for f in p["fields"]:
+            f["value"] = {"host": "gluetun", "port": 8888}.get(f["name"], f.get("value"))
+        api("POST", "/indexerproxy", p)
+    marked = 0
+    for i in api("GET", "/indexer"):
+        if tag["id"] not in i["tags"]:
+            i["tags"].append(tag["id"])
+            api("PUT", f"/indexer/{i['id']}", i)
+        marked += 1
+    log(f"buscas pela VPN: proxy gluetun:8888, tag vpn em {marked} indexador(es)")
 
 
 def radarr_size(api):
@@ -388,4 +414,5 @@ if __name__ == "__main__":
     arrs(pw, key)
     bazarr(pw)
     seerr(pw)
-    print("\nConcluído. Falta na interface: indexadores no Prowlarr e provedores de legenda no Bazarr.")
+    print("\nConcluído. Falta na interface: indexadores no Prowlarr (com a tag vpn) e provedores de legenda"
+          " no Bazarr.")

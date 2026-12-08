@@ -49,6 +49,12 @@ systemctl reload ssh
 
 echo "== 5/6 Atualizações automáticas de segurança"
 install -m 0644 "$HERE/host/apt-20auto-upgrades" /etc/apt/apt.conf.d/20auto-upgrades
+# Sem o 50unattended-upgrades, nenhuma origem do Debian é permitida e o serviço "ativo" não instala
+# nada (visto numa Orange Pi com Armbian: só a origem de outro pacote, o Claude Desktop, ficou liberada).
+[ -f /etc/apt/apt.conf.d/50unattended-upgrades ] || \
+  install -m 0644 /usr/share/unattended-upgrades/50unattended-upgrades /etc/apt/apt.conf.d/50unattended-upgrades
+apt-config dump | grep -q 'label=Debian-Security' || \
+  echo "AVISO: as atualizações de segurança do Debian não estão nas origens do unattended-upgrades" >&2
 
 if [ -n "${MEDIA_DISK_UUID:-}" ]; then
   echo "== Disco de mídia USB ($MEDIA_DISK_UUID -> /mnt/media1)"
@@ -67,6 +73,14 @@ MEDIA_ROOT="$(grep -oP '^MEDIA_ROOT=\K[^#[:space:]]+' "$HERE/.env" 2>/dev/null |
 install -d -o "$SSH_USER" -g "$SSH_USER" "$MEDIA_ROOT"/{downloads/movies,downloads/tv,movies,shows}
 # O Seerr roda como uid 1000: se o Docker criar ./seerr, ela fica do root e o Seerr entra em loop (EACCES).
 install -d -o "$SSH_USER" -g "$SSH_USER" "$HERE/seerr"
+# API de controle do Gluetun (porta 8000, rede arrnet): nenhuma rota liberada. Nada da stack a usa.
+install -d -m 0700 "$HERE/gluetun/auth"
+[ -f "$HERE/gluetun/auth/config.toml" ] || printf '%s\n' \
+  '# API de controle do Gluetun: nenhuma rota liberada, tudo responde 401.' \
+  '# A porta encaminhada chega ao qBittorrent pelo VPN_PORT_FORWARDING_UP_COMMAND.' \
+  'roles = []' > "$HERE/gluetun/auth/config.toml"
+chmod 600 "$HERE/gluetun/auth/config.toml"
+chmod 700 "$HERE"   # configs dos apps têm chaves de API: só o dono lê
 
 echo
 echo "Pronto. ABRA UMA NOVA SESSÃO SSH antes de fechar esta, para confirmar o acesso."

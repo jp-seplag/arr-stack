@@ -25,6 +25,27 @@ for p in 8080 9696 8989 7878 6767; do
   case "$addrs" in "127.0.0.1:$p ") ok "$p -> $addrs";; *) bad "$p -> $addrs";; esac
 done
 
+echo "== Buscas do Prowlarr pela VPN"
+px_ip=$(docker exec prowlarr curl -s --max-time 15 -x http://gluetun:8888 ifconfig.me || true)
+if [ -n "$px_ip" ] && [ "$px_ip" != "$real_ip" ]; then ok "proxy do Gluetun sai por $px_ip"; else bad "proxy gluetun:8888: '$px_ip' (HTTPPROXY=on no .env?)"; fi
+sem_tag=$(PK="$(grep -oP '<ApiKey>\K[^<]+' prowlarr/config.xml 2>/dev/null)" python3 -I - <<'EOF' 2>/dev/null || echo "? (Prowlarr não respondeu)"
+import json, os, urllib.request
+get = lambda p: json.load(urllib.request.urlopen(urllib.request.Request(
+    "http://127.0.0.1:9696/api/v1" + p, headers={"X-Api-Key": os.environ["PK"]}), timeout=10))
+vpn = {t["id"] for t in get("/tag") if t["label"] == "vpn"}
+print(", ".join(i["name"] for i in get("/indexer") if not vpn & set(i["tags"])))
+EOF
+)
+[ -z "$sem_tag" ] && ok "todos os indexadores com a tag vpn" || bad "indexadores sem a tag vpn (buscam pelo IP real): $sem_tag"
+
+echo "== API de controle do Gluetun fechada"
+code=$(docker exec prowlarr curl -s --max-time 5 -o /dev/null -w '%{http_code}' http://gluetun:8000/v1/vpn/status || true)
+[ "$code" = 401 ] && ok "gluetun:8000 responde 401" || bad "gluetun:8000 respondeu $code (falta gluetun/auth/config.toml?)"
+
+echo "== Atualizações de segurança automáticas"
+apt-config dump | grep -q 'label=Debian-Security' && ok "Debian-Security nas origens do unattended-upgrades" \
+  || bad "unattended-upgrades sem Debian-Security (falta /etc/apt/apt.conf.d/50unattended-upgrades?)"
+
 echo "== Firewall"
 ufw status | grep -q '^Status: active' && ok "ufw ativo" || bad "ufw inativo"
 

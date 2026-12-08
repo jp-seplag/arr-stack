@@ -35,6 +35,9 @@ Fluxo: pedido no **Seerr**, que repassa ao **Radarr/Sonarr**. Eles buscam nos in
 `downloads/<categoria>`. O Radarr/Sonarr importa o arquivo com hardlink para `movies/` ou `shows/`
 e avisa o **Jellyfin**; o **Bazarr** baixa as legendas.
 
+As buscas do **Prowlarr** nos indexadores também saem pela VPN, pelo proxy HTTP interno do Gluetun
+(`gluetun:8888`, não publicado). Os demais apps (metadados, legendas, Jellyfin) usam a conexão normal.
+
 Todos os containers montam a mesma pasta de mídia no mesmo caminho (`/data`). Assim os caminhos
 batem entre os apps e os hardlinks funcionam: o arquivo não é copiado e o seed continua.
 
@@ -147,7 +150,8 @@ O Bazarr recebe o perfil de idiomas "Padrão" (português do Brasil e inglês), 
 e série novos. Sem um perfil padrão, nada recebe perfil e o Bazarr nunca busca legenda.
 
 Ainda é preciso fazer na interface:
-- **Prowlarr**: adicionar os indexadores.
+- **Prowlarr**: adicionar os indexadores, **com a tag `vpn`** (é ela que faz o indexador usar o proxy da
+  VPN; rodar o `configure-apps.py` de novo marca todos).
 - **Bazarr**: provedores de legenda (por exemplo, OpenSubtitles.com com conta gratuita).
 - **Jellyfin**: criar um usuário comum para assistir na TV.
 
@@ -157,8 +161,9 @@ Ainda é preciso fazer na interface:
 sudo ./scripts/verify.sh --killswitch
 ```
 
-O script confere o IP de saída da VPN, a porta encaminhada, as portas restritas ao loopback, o
-firewall e o killswitch.
+O script confere o IP de saída da VPN, a porta encaminhada, as buscas do Prowlarr pela VPN (e a tag
+`vpn` em todos os indexadores), a API de controle do Gluetun fechada, as atualizações de segurança
+automáticas, as portas restritas ao loopback, o firewall e o killswitch.
 
 ## Uso diário
 
@@ -198,6 +203,14 @@ Depois use `http://localhost:8080`, `:9696`, `:8989`, `:7878` e `:6767`.
   usuário comum (uid 1000) e precisa de `init: true`. A pasta `./seerr` precisa ser desse usuário:
   se o Docker a criar, ela fica do root e o Seerr reinicia em loop com `EACCES`. O `host-setup.sh`
   já a cria; num servidor existente, corrija com `sudo chown 1000:1000 seerr`.
+- **Indexador sem a tag `vpn` busca pelo IP real.** O Prowlarr só aplica o proxy "VPN (Gluetun)" aos
+  indexadores com a mesma tag. O `verify.sh` acusa os que estiverem sem ela.
+- **A API de controle do Gluetun (porta 8000) responde sem senha por padrão** para qualquer container
+  da rede `arrnet`. O `host-setup.sh` cria `gluetun/auth/config.toml` sem nenhuma rota liberada (401).
+  Nada da stack usa essa API.
+- **`unattended-upgrades` "ativo" pode não instalar nada.** Sem `/etc/apt/apt.conf.d/50unattended-upgrades`,
+  nenhuma origem do Debian fica liberada (outro pacote pode ter liberado só a dele). O `host-setup.sh`
+  copia o arquivo padrão se faltar, e o `verify.sh` confere.
 - **Sem seed por padrão:** o qBittorrent para o torrent ao concluir (ratio 0) e o Radarr/Sonarr o
   remove, apagando a cópia em `downloads/`; a biblioteca não é afetada (hardlink). Em **trackers
   privados** isso causa banimento: aumente `max_ratio`/`max_seeding_time` no qBittorrent.
