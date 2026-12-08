@@ -51,8 +51,14 @@ $MEDIA_ROOT/
 - Assinatura **ProtonVPN** paga (necessária para port forwarding). Outros provedores funcionam
   ajustando o `.env` conforme a [wiki do Gluetun](https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers).
 - IP fixo para o servidor (reserva de DHCP no roteador).
-- Opcional: GPU Intel para transcodificação. O compose usa `/dev/dri/renderD128`; remova o
-  bloco `devices` do Jellyfin se não houver.
+- Opcional: GPU Intel para transcodificação. O compose usa `/dev/dri/renderD128`. Sem ela
+  (por exemplo, numa placa ARM), crie um `docker-compose.override.yml`, que o git ignora:
+  ```yaml
+  services:
+    jellyfin:
+      devices: !reset []
+  ```
+  e rode o `configure-apps.py` com `RENDER_DEVICE=""` (transcodificação por software).
 
 ## Reconstrução do zero
 
@@ -174,7 +180,9 @@ Depois use `http://localhost:8080`, `:9696`, `:8989`, `:7878` e `:6767`.
 - **O Radarr avisa que `/data/downloads/movies` não existe** até o primeiro download na categoria.
   Basta criar a pasta.
 - **O Jellyseerr foi descontinuado.** Use o Seerr (`ghcr.io/seerr-team/seerr`), que roda como
-  usuário comum (uid 1000) e precisa de `init: true`.
+  usuário comum (uid 1000) e precisa de `init: true`. A pasta `./seerr` precisa ser desse usuário:
+  se o Docker a criar, ela fica do root e o Seerr reinicia em loop com `EACCES`. O `host-setup.sh`
+  já a cria; num servidor existente, corrija com `sudo chown 1000:1000 seerr`.
 - **Sem seed por padrão:** o qBittorrent para o torrent ao concluir (ratio 0) e o Radarr/Sonarr o
   remove, apagando a cópia em `downloads/`; a biblioteca não é afetada (hardlink). Em **trackers
   privados** isso causa banimento: aumente `max_ratio`/`max_seeding_time` no qBittorrent.

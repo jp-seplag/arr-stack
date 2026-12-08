@@ -16,6 +16,7 @@ O que configura:
   Prowlarr     login, sincronização com Sonarr/Radarr
   Bazarr       login, conexão com Sonarr/Radarr
   Jellyfin     assistente inicial, bibliotecas Filmes/Séries com metadados, VA-API, chave de API
+               (RENDER_DEVICE="" pula o VA-API: máquinas sem GPU Intel, como placas ARM)
   Seerr        login via Jellyfin, bibliotecas, Radarr/Sonarr, pt-BR
 """
 import http.cookiejar
@@ -253,12 +254,16 @@ def jellyfin(pw):
         log(f"biblioteca {name} -> {path} (TMDB, tempo real)")
 
     # transcodificação: Intel Haswell e anteriores só têm VA-API (QSV exige Broadwell+)
-    enc = jf("GET", "/System/Configuration/encoding")
-    enc.update(HardwareAccelerationType="vaapi", VaapiDevice=RENDER_DEVICE, EnableHardwareEncoding=True,
-               HardwareDecodingCodecs=["h264", "mpeg2video", "vc1"], EnableDecodingColorDepth10Hevc=False,
-               EnableDecodingColorDepth10Vp9=False, EnableTonemapping=False, AllowHevcEncoding=False)
-    jf("POST", "/System/Configuration/encoding", enc)
-    log(f"transcodificação VA-API em {RENDER_DEVICE}")
+    # RENDER_DEVICE="" (máquina sem VA-API, ex.: ARM) mantém a transcodificação por software
+    if RENDER_DEVICE:
+        enc = jf("GET", "/System/Configuration/encoding")
+        enc.update(HardwareAccelerationType="vaapi", VaapiDevice=RENDER_DEVICE, EnableHardwareEncoding=True,
+                   HardwareDecodingCodecs=["h264", "mpeg2video", "vc1"], EnableDecodingColorDepth10Hevc=False,
+                   EnableDecodingColorDepth10Vp9=False, EnableTonemapping=False, AllowHevcEncoding=False)
+        jf("POST", "/System/Configuration/encoding", enc)
+        log(f"transcodificação VA-API em {RENDER_DEVICE}")
+    else:
+        log("sem RENDER_DEVICE: transcodificação por software")
 
     keys = jf("GET", "/Auth/Keys")["Items"]
     if not any(k["AppName"] == "arr-stack" for k in keys):

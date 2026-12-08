@@ -65,6 +65,8 @@ fi
 echo "== 6/6 Pastas de mídia"
 MEDIA_ROOT="$(grep -oP '^MEDIA_ROOT=\K[^#[:space:]]+' "$HERE/.env" 2>/dev/null || echo "/home/$SSH_USER/media")"
 install -d -o "$SSH_USER" -g "$SSH_USER" "$MEDIA_ROOT"/{downloads/movies,downloads/tv,movies,shows}
+# O Seerr roda como uid 1000: se o Docker criar ./seerr, ela fica do root e o Seerr entra em loop (EACCES).
+install -d -o "$SSH_USER" -g "$SSH_USER" "$HERE/seerr"
 
 echo
 echo "Pronto. ABRA UMA NOVA SESSÃO SSH antes de fechar esta, para confirmar o acesso."
