@@ -13,8 +13,13 @@ O que configura:
   qBittorrent  senha, /data/downloads, categorias tv/movies, gerenciamento automático, sem seed,
                bypass de auth em localhost (usado pelo Gluetun para atualizar a porta)
   Sonarr/Radarr  login, pasta raiz, qBittorrent (host gluetun), aviso ao Jellyfin
+  Radarr       só aceita filmes entre MOVIE_MIN_GB e MOVIE_MAX_GB (padrão 0,5–5 GB): barra falsos
+               pequenos e Remux/encodes pesados (custom format obrigatório em todos os perfis)
+  Sonarr       limite por minuto de episódio em todas as qualidades, TV_MB_PER_MIN (padrão
+               3,5/20/45 MB/min = mín/preferido/máx); vale por episódio, inclusive em pacotes
   Prowlarr     login, sincronização com Sonarr/Radarr
-  Bazarr       login, conexão com Sonarr/Radarr
+  Bazarr       login, conexão com Sonarr/Radarr, perfil "Padrão" (pt-BR + inglês) aplicado a
+               filmes e séries novos (provedores de legenda: escolher na interface)
   Jellyfin     assistente inicial, bibliotecas Filmes/Séries com metadados, VA-API, chave de API
                (RENDER_DEVICE="" pula o VA-API: máquinas sem GPU Intel, como placas ARM)
   Seerr        login via Jellyfin, bibliotecas, Radarr/Sonarr, pt-BR
@@ -36,6 +41,11 @@ CRED = os.path.join(ROOT, "credenciais.txt")
 LAN_IP = os.environ.get("LAN_IP", "")  # opcional: endereço que o Seerr usa nos links para o Jellyfin
 RENDER_DEVICE = os.environ.get("RENDER_DEVICE", "/dev/dri/renderD128")
 QUALITY_PROFILE = os.environ.get("QUALITY_PROFILE", "HD-1080p")
+# Filtros de tamanho. Filme: tamanho total do arquivo. Série: MB por minuto de episódio (o filtro
+# de tamanho por custom format do Sonarr compara o torrent inteiro e recusaria pacotes de temporada).
+MOVIE_MIN_GB = float(os.environ.get("MOVIE_MIN_GB", "0.5"))
+MOVIE_MAX_GB = float(os.environ.get("MOVIE_MAX_GB", "5"))
+TV_MIN, TV_PREF, TV_MAX = (float(x) for x in os.environ.get("TV_MB_PER_MIN", "3.5/20/45").split("/"))
 USER = "admin"
 
 
@@ -187,6 +197,9 @@ def arrs(pw, jellyfin_key):
         print(app.capitalize())
         log(f"pasta {root}, qBittorrent (host gluetun, categoria {cat}), aviso ao Jellyfin")
 
+    radarr_size(apis["radarr"])
+    sonarr_size(apis["sonarr"])
+
     existing = {a["implementation"] for a in apis["prowlarr"]("GET", "/applications")}
     for app, impl in (("sonarr", "Sonarr"), ("radarr", "Radarr")):
         if impl not in existing:
@@ -198,18 +211,76 @@ def arrs(pw, jellyfin_key):
     log("sincronizando indexadores com Sonarr e Radarr")
 
 
+def radarr_size(api):
+    """Custom format de tamanho, obrigatório (pontuação mínima) em todos os perfis."""
+    name = f"Tamanho {MOVIE_MIN_GB:g}–{MOVIE_MAX_GB:g} GB".replace(".", ",")
+    spec = {"name": "Faixa de tamanho", "implementation": "SizeSpecification", "negate": False, "required": True,
+            "fields": [{"name": "min", "value": MOVIE_MIN_GB}, {"name": "max", "value": MOVIE_MAX_GB}]}
+    old = [c for c in api("GET", "/customformat")
+           if any(x["implementation"] == "SizeSpecification" for x in c["specifications"])]
+    cf = next((c for c in old if c["name"] == name), None)
+    if not cf:
+        cf = api("POST", "/customformat", {"name": name, "includeCustomFormatWhenRenaming": False,
+                                           "specifications": [spec]})
+    for p in api("GET", "/qualityprofile"):
+        for fi in p["formatItems"]:  # outros filtros de tamanho (faixa antiga) deixam de contar
+            fi["score"] = 100 if fi["format"] == cf["id"] else (0 if fi["format"] in {c["id"] for c in old} else fi["score"])
+        if not any(fi["format"] == cf["id"] for fi in p["formatItems"]):
+            p["formatItems"].append({"format": cf["id"], "name": name, "score": 100})
+        p["minFormatScore"] = 100
+        api("PUT", f"/qualityprofile/{p['id']}", p)
+    for c in old:
+        if c["id"] != cf["id"]:
+            api("DELETE", f"/customformat/{c['id']}")
+    print("Radarr")
+    log(f"só aceita filmes entre {MOVIE_MIN_GB:g} e {MOVIE_MAX_GB:g} GB (todos os perfis)".replace(".", ","))
+
+
+def sonarr_size(api):
+    defs = api("GET", "/qualitydefinition")
+    for d in defs:
+        d.update(minSize=TV_MIN, preferredSize=TV_PREF, maxSize=TV_MAX)
+    api("PUT", "/qualitydefinition/update", defs)
+    print("Sonarr")
+    log(f"tamanho por episódio: {TV_MIN:g}–{TV_MAX:g} MB/min, preferido {TV_PREF:g} (todas as qualidades)"
+        .replace(".", ","))
+
+
 # ---------------------------------------------------------------- Bazarr
 def bazarr(pw):
     print("Bazarr")
     wait("http://127.0.0.1:6767")
     cfg = open(os.path.join(ROOT, "bazarr", "config", "config.yaml")).read()
     key = re.search(r"^auth:\n(?:  .*\n)*?  apikey: (\S+)", cfg, re.M).group(1)
-    Api("http://127.0.0.1:6767/api", {"X-API-KEY": key})("POST", "/system/settings", form={
+    b = Api("http://127.0.0.1:6767/api", {"X-API-KEY": key})
+    b("POST", "/system/settings", form={
         "settings-general-use_sonarr": "true", "settings-general-use_radarr": "true",
         "settings-sonarr-ip": "sonarr", "settings-sonarr-port": "8989", "settings-sonarr-apikey": arr_key("sonarr"),
         "settings-radarr-ip": "radarr", "settings-radarr-port": "7878", "settings-radarr-apikey": arr_key("radarr"),
         "settings-auth-type": "form", "settings-auth-username": USER, "settings-auth-password": pw})
-    log("login, Sonarr e Radarr conectados (idiomas/provedores de legenda: escolher na interface)")
+
+    # Perfil de idiomas: sem um perfil padrão, nada recebe perfil e o Bazarr nunca busca legenda.
+    profiles = b("GET", "/system/languages/profiles")
+    if not profiles:
+        item = {"audio_exclude": "False", "audio_only_include": "False", "hi": "False", "forced": "False"}
+        profiles = [{"profileId": 1, "name": "Padrão", "cutoff": None, "mustContain": [], "mustNotContain": [],
+                     "originalFormat": 0, "tag": "std",
+                     "items": [dict(item, id=1, language="pb"), dict(item, id=2, language="en")]}]
+        b("POST", "/system/settings", form=[("languages-enabled", "pb"), ("languages-enabled", "en"),
+                                             ("languages-profiles", json.dumps(profiles))])
+        profiles = b("GET", "/system/languages/profiles")
+    prof = next((p for p in profiles if p["name"] == "Padrão"), profiles[0])
+    b("POST", "/system/settings", form={
+        "settings-general-movie_default_enabled": "true", "settings-general-movie_default_profile": prof["profileId"],
+        "settings-general-serie_default_enabled": "true", "settings-general-serie_default_profile": prof["profileId"]})
+    # filmes e séries já importados sem perfil recebem o padrão
+    for kind, idk in (("movies", "radarrId"), ("series", "sonarrSeriesId")):
+        for m in b("GET", f"/{kind}")["data"]:
+            if m.get("profileId") is None:
+                b("POST", f"/{kind}", form={("radarrid" if kind == "movies" else "seriesid"): m[idk],
+                                             "profileid": prof["profileId"]})
+    log(f"login, Sonarr e Radarr conectados, perfil \"{prof['name']}\" "
+        f"({', '.join(i['language'] for i in prof['items'])}) padrão para filmes e séries")
 
 
 # ---------------------------------------------------------------- Jellyfin
@@ -317,4 +388,4 @@ if __name__ == "__main__":
     arrs(pw, key)
     bazarr(pw)
     seerr(pw)
-    print("\nConcluído. Falta na interface: indexadores no Prowlarr e idiomas/provedores no Bazarr.")
+    print("\nConcluído. Falta na interface: indexadores no Prowlarr e provedores de legenda no Bazarr.")

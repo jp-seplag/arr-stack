@@ -131,9 +131,24 @@ QBIT_TEMP_PASSWORD=xxxxx LAN_IP=192.168.0.5 python3 scripts/configure-apps.py
 O script gera uma senha única (usuário `admin`) em `credenciais.txt` e configura tudo pelas
 APIs; os detalhes estão no cabeçalho do script. Ele é idempotente e pode ser rodado de novo.
 
+Filtros de tamanho, para não encher o disco com Remux e encodes pesados nem baixar falsos:
+
+| App | Regra padrão | Variável para mudar |
+|---|---|---|
+| Radarr | filme entre 0,5 e 5 GB | `MOVIE_MIN_GB`, `MOVIE_MAX_GB` |
+| Sonarr | 3,5 a 45 MB por minuto de episódio (preferido 20) | `TV_MB_PER_MIN=3.5/20/45` |
+
+No Sonarr o limite é por minuto, e não um *custom format* de tamanho, porque este compara o
+torrent inteiro: um pacote de temporada com episódios de 400 MB seria recusado. O limite por
+minuto vale por episódio, inclusive dentro de pacotes (45 MB/min ≈ 1 GB por episódio de 22 min,
+2 GB por episódio de 45 min).
+
+O Bazarr recebe o perfil de idiomas "Padrão" (português do Brasil e inglês), aplicado a todo filme
+e série novos. Sem um perfil padrão, nada recebe perfil e o Bazarr nunca busca legenda.
+
 Ainda é preciso fazer na interface:
 - **Prowlarr**: adicionar os indexadores.
-- **Bazarr**: idiomas (*Settings → Languages*) e provedores de legenda.
+- **Bazarr**: provedores de legenda (por exemplo, OpenSubtitles.com com conta gratuita).
 - **Jellyfin**: criar um usuário comum para assistir na TV.
 
 ### 5. Verificar
